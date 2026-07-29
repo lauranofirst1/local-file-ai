@@ -70,6 +70,48 @@ def index_documents(items: list[dict[str, Any]]) -> int:
     return len(usable)
 
 
+def update_document_path_metadata(old_path: str, new_path: str) -> bool:
+    """Update ChromaDB metadata after a filesystem rename without re-embedding text."""
+    collection = get_collection()
+    old_id = document_id(old_path)
+    new_id = document_id(new_path)
+    existing = collection.get(ids=[old_id], include=["documents", "metadatas", "embeddings"])
+
+    ids = existing.get("ids", [])
+    if not ids:
+        return False
+
+    document = existing.get("documents", [""])[0]
+    metadata = dict(existing.get("metadatas", [{}])[0] or {})
+    embeddings = existing.get("embeddings")
+    embedding = embeddings[0] if embeddings is not None and len(embeddings) > 0 else None
+
+    path = Path(new_path).expanduser()
+    metadata.update({
+        "path": str(path),
+        "name": path.name,
+        "file_name": path.name,
+        "parent": str(path.parent),
+    })
+
+    upsert_kwargs = {
+        "ids": [new_id],
+        "documents": [document],
+        "metadatas": [metadata],
+    }
+    if embedding is not None:
+        upsert_kwargs["embeddings"] = [embedding]
+    collection.upsert(**upsert_kwargs)
+    if old_id != new_id:
+        collection.delete(ids=[old_id])
+    return True
+
+
+def delete_document(path: str) -> None:
+    collection = get_collection()
+    collection.delete(ids=[document_id(path)])
+
+
 def search(query: str, top_k: int = 5) -> list[dict[str, Any]]:
     collection = get_collection()
     if collection.count() == 0:

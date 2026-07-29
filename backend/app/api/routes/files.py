@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import shutil
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ...ai.chroma import index_documents, search as vector_search
+from ...ai.chroma import index_documents, search as vector_search, update_document_path_metadata
 from ...ai.ollama import analyze_document
 from ...contracts.api import (
     AnalyzeRequest,
@@ -24,16 +25,34 @@ from ...contracts.api import (
     SearchResponse,
 )
 from ...db.sqlite import (
+    get_setting,
     get_document,
     list_documents,
     search_documents,
+    set_setting,
     update_analysis,
     update_document_path,
     upsert_document,
 )
 from ...extraction.service import extract_from_path
+from ...watch.service import start_folder_watch
 
 router = APIRouter(prefix="/files", tags=["files"])
+
+MIN_VECTOR_SEARCH_SCORE = 45
+WINDOWS_RESERVED_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+WINDOWS_FORBIDDEN_CHARS = set('<>:"/\\|?*')
+
+logger = logging.getLogger(__name__)
+ACTIVE_INDEX_ROOT: Path | None = None
+ACTIVE_INDEX_ROOT_SETTING = "active_index_root"
 
 
 def _confidence_percent(value: object) -> int:
@@ -46,12 +65,76 @@ def _confidence_percent(value: object) -> int:
     return max(0, min(100, int(round(number))))
 
 
+def _set_active_index_root(target_path: str) -> None:
+    global ACTIVE_INDEX_ROOT
+    path = Path(target_path).expanduser()
+    ACTIVE_INDEX_ROOT = path if path.is_dir() else path.parent
+    set_setting(ACTIVE_INDEX_ROOT_SETTING, str(ACTIVE_INDEX_ROOT))
+    start_folder_watch(str(ACTIVE_INDEX_ROOT))
+
+
+def start_saved_folder_watch() -> None:
+    root = _active_index_root()
+    if root is not None:
+        start_folder_watch(str(root))
+
+
+def _active_index_root() -> Path | None:
+    global ACTIVE_INDEX_ROOT
+    if ACTIVE_INDEX_ROOT is not None:
+        return ACTIVE_INDEX_ROOT
+    saved_root = get_setting(ACTIVE_INDEX_ROOT_SETTING)
+    if not saved_root:
+        return None
+    path = Path(saved_root).expanduser()
+    if not path.is_dir():
+        return None
+    ACTIVE_INDEX_ROOT = path
+    return ACTIVE_INDEX_ROOT
+
+
+def _active_documents(limit: int = 100) -> list[dict]:
+    if _active_index_root() is None:
+        return []
+    return _filter_active_rows(list_documents(limit=500))[:limit]
+
+
+def _filter_active_rows(rows: list[dict]) -> list[dict]:
+    if _active_index_root() is None:
+        return []
+    return [
+        row
+        for row in rows
+        if _is_path_in_active_root(row.get("path", "")) and _path_exists(row.get("path", ""))
+    ]
+
+
+def _is_path_in_active_root(path_value: str) -> bool:
+    root_value = _active_index_root()
+    if root_value is None:
+        return False
+    try:
+        path = Path(path_value).expanduser().resolve()
+        root = root_value.expanduser().resolve()
+        return path.parent == root
+    except OSError:
+        return False
+
+
+def _path_exists(path_value: str) -> bool:
+    try:
+        return Path(path_value).expanduser().is_file()
+    except OSError:
+        return False
+
+
 # POST /files/index
 # 사용자가 선택한 파일 또는 폴더를 앱 데이터베이스에 등록하는 엔드포인트입니다.
-# PDF/TXT/MD 텍스트를 추출해 SQLite에 저장하고, 가능하면 ChromaDB 임베딩까지 생성합니다.
+# 전체 본문이 아니라 PDF 첫 페이지/TXT·MD 앞부분만 저장해 용량과 임베딩 비용을 줄입니다.
+# 추출한 경량 텍스트를 SQLite에 저장하고, 가능하면 ChromaDB 임베딩까지 생성합니다.
 @router.post("/index", response_model=IndexPathResponse)
 async def index_path(request: IndexPathRequest):
-    """Extract supported documents, persist metadata, and store embeddings in ChromaDB."""
+    """Extract lightweight document text, persist metadata, and store embeddings."""
     try:
         extracted = extract_from_path(request.path, max_chars=2000)
     except (FileNotFoundError, ValueError) as exc:
@@ -79,6 +162,7 @@ async def index_path(request: IndexPathRequest):
     except Exception:
         # Ollama/Chroma가 아직 준비되지 않아도 SQLite 기반 목록과 LIKE 검색은 계속 사용할 수 있습니다.
         indexed = 0
+    _set_active_index_root(request.path)
     return IndexPathResponse(
         count=len(extracted),
         indexed=indexed,
@@ -89,10 +173,10 @@ async def index_path(request: IndexPathRequest):
 
 # POST /files/analyze
 # 파일 하나를 즉시 분석하는 엔드포인트입니다.
-# 텍스트 추출 후 Ollama로 추천 파일명, 추천 폴더, 요약, 태그를 만들고 저장합니다.
+# PDF 첫 페이지/TXT·MD 앞부분을 Ollama에 보내 추천 파일명, 추천 폴더, 요약, 태그를 만들고 저장합니다.
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze(request: AnalyzeRequest):
-    """Analyze one file with the local Ollama model and save the recommendation."""
+    """Analyze one file from lightweight extracted text and save the recommendation."""
     try:
         extracted = extract_from_path(request.path, max_chars=2000)
     except (FileNotFoundError, ValueError) as exc:
@@ -114,24 +198,39 @@ async def analyze(request: AnalyzeRequest):
 
 # GET /files/search
 # 인덱싱된 파일을 검색하는 엔드포인트입니다.
-# ChromaDB 의미 검색을 먼저 시도하고, 실패하거나 결과가 없으면 SQLite 텍스트 검색으로 대체합니다.
+# SQLite 키워드 검색 결과를 우선 반영하고, 점수가 충분한 ChromaDB 의미 검색 결과만 함께 보여줍니다.
 @router.get("/search", response_model=SearchResponse)
 async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
-    """Search indexed files semantically, with a SQLite LIKE fallback."""
+    """Search indexed files with keyword matches plus filtered semantic matches."""
+    if _active_index_root() is None:
+        return {"count": 0, "items": []}
+
     if not q.strip():
-        rows = list_documents(limit=top_k)
+        rows = _active_documents(limit=top_k)
         return {"count": len(rows), "items": [_search_item(row, 100) for row in rows]}
+
+    rows = _filter_active_rows(search_documents(q, limit=200))[:top_k]
+    items_by_path = {
+        item["path"]: item
+        for item in (_search_item(row, 95) for row in rows)
+    }
 
     try:
         hits = vector_search(q, top_k=top_k)
     except Exception:
         hits = []
 
-    if hits:
-        items = [_search_item_from_hit(hit) for hit in hits]
-    else:
-        rows = search_documents(q, limit=top_k)
-        items = [_search_item(row, 70) for row in rows]
+    for hit in hits:
+        if hit["score"] < MIN_VECTOR_SEARCH_SCORE:
+            continue
+        item = _search_item_from_hit(hit)
+        if not _is_path_in_active_root(item["path"]) or not _path_exists(item["path"]):
+            continue
+        existing = items_by_path.get(item["path"])
+        if not existing or item["score"] > existing["score"]:
+            items_by_path[item["path"]] = item
+
+    items = sorted(items_by_path.values(), key=lambda item: item["score"], reverse=True)[:top_k]
     return {"count": len(items), "items": items}
 
 
@@ -140,7 +239,7 @@ async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
 # 정리 화면의 "파일명 변경 추천" 목록을 채울 때 사용합니다.
 @router.get("/rename", response_model=RenameResponse)
 async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
-    rows = [row for row in list_documents(limit=limit) if row.get("recommended_name")]
+    rows = [row for row in _active_documents(limit=limit) if row.get("recommended_name")]
     items = [
         {
             "id": index,
@@ -160,7 +259,7 @@ async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
 # 정리 화면의 현재 구조/적용 후 구조 비교 데이터를 만들 때 사용합니다.
 @router.get("/move", response_model=MoveResponse)
 async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
-    rows = list_documents(limit=limit)
+    rows = _active_documents(limit=limit)
     current_files = [
         {"id": str(index), "name": row["name"], "ext": row["ext"], "path": row["parent"]}
         for index, row in enumerate(rows, start=1)
@@ -186,25 +285,62 @@ async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
 async def apply_rename_recommendations(request: ApplyRequest):
     """Apply selected filename recommendations to the local filesystem."""
     rows = [row for row in list_documents(limit=200) if row.get("recommended_name")]
-    selected = _selected_row_pairs(rows, request.ids)
-    apply_items = {item.id: item for item in request.items}
+    rows = _filter_active_rows(rows)
+    requested_ids = _requested_ids(request)
+    selected_rows = dict(_selected_row_pairs(rows, requested_ids))
+    apply_items = {str(item.id): item for item in request.items}
     applied = 0
-    skipped = 0
+    results = []
 
-    for selected_id, row in selected:
-        recommended_name = apply_items.get(selected_id, None).name if selected_id in apply_items else row["recommended_name"]
-        source = Path(row["path"])
-        target = source.with_name(recommended_name)
-        if not _is_safe_filename(recommended_name) or not source.exists() or target.exists():
-            skipped += 1
+    if not requested_ids:
+        return _apply_response(results=[_failed_result("", "empty_request", "적용할 항목이 없습니다.")])
+
+    for selected_id in requested_ids:
+        row = selected_rows.get(selected_id)
+        if not row:
+            results.append(_failed_result(selected_id, "document_not_found", "선택한 추천 항목을 찾을 수 없습니다."))
             continue
 
-        source.rename(target)
-        update_document_path(row["path"], str(target))
-        applied += 1
+        requested_name = apply_items[selected_id].name if selected_id in apply_items else row["recommended_name"]
+        source = Path(row["path"])
+        final_name, reason = _build_safe_rename(row, requested_name)
+        if not final_name:
+            results.append(_failed_result(selected_id, reason, "사용할 수 없는 파일명입니다.", row=row))
+            continue
 
-    status = "ok" if skipped == 0 else "partial"
-    return {"applied": applied, "status": status}
+        target = source.with_name(final_name)
+        if not source.exists():
+            results.append(_failed_result(selected_id, "source_not_found", "원본 파일이 존재하지 않습니다.", row=row))
+            continue
+
+        if source == target:
+            try:
+                update_document_path(row["path"], row["path"], clear_recommended_name=True)
+            except Exception as exc:
+                logger.exception("SQLite update failed for no-op rename: %s", source)
+                results.append(_failed_result(selected_id, "database_error", str(exc), row=row))
+                continue
+            results.append({
+                "id": selected_id,
+                "status": "success",
+                "reason": "no_change",
+                "old_name": row["name"],
+                "new_name": target.name,
+                "old_path": row["path"],
+                "new_path": str(target),
+            })
+            continue
+
+        if target.exists():
+            results.append(_failed_result(selected_id, "target_exists", "같은 이름의 파일이 이미 존재합니다.", row=row))
+            continue
+
+        result = _rename_one_file(selected_id, row, source, target)
+        results.append(result)
+        if result["status"] == "success":
+            applied += 1
+
+    return _apply_response(applied=applied, results=results)
 
 
 # POST /files/move/apply
@@ -214,6 +350,7 @@ async def apply_rename_recommendations(request: ApplyRequest):
 async def apply_move_recommendations(request: ApplyRequest):
     """Apply selected folder recommendations to the local filesystem."""
     rows = [row for row in list_documents(limit=200) if row.get("recommended_folder")]
+    rows = _filter_active_rows(rows)
     selected = _selected_row_pairs(rows, request.ids)
     apply_items = {item.id: item for item in request.items}
     applied = 0
@@ -246,7 +383,7 @@ async def apply_move_recommendations(request: ApplyRequest):
 # path가 있으면 해당 파일만, 없으면 limit 범위의 최근 문서를 다시 분석해 추천 정보를 갱신합니다.
 @router.post("/reanalyze", response_model=ReanalyzeResponse)
 async def reanalyze(request: ReanalyzeRequest):
-    rows = [get_document(request.path)] if request.path else list_documents(limit=request.limit)
+    rows = [get_document(request.path)] if request.path else _active_documents(limit=request.limit)
     rows = [row for row in rows if row]
     rename_count = move_count = 0
     for row in rows:
@@ -302,9 +439,151 @@ def _selected_row_pairs(rows: list[dict], ids: list[str]) -> list[tuple[str, dic
     ]
 
 
-def _is_safe_filename(filename: str) -> bool:
-    path = Path(filename)
-    return bool(filename.strip()) and path.name == filename and not path.is_absolute()
+def _rename_one_file(selected_id: str, row: dict, source: Path, target: Path) -> dict:
+    try:
+        source.rename(target)
+    except OSError as exc:
+        logger.exception("File rename failed: %s -> %s", source, target)
+        return _failed_result(selected_id, "rename_failed", str(exc), row=row)
+
+    try:
+        update_document_path(row["path"], str(target), clear_recommended_name=True)
+    except Exception as exc:
+        logger.exception("SQLite update failed after rename: %s -> %s", source, target)
+        rollback_error = _rollback_file_rename(target, source)
+        if rollback_error:
+            return _failed_result(
+                selected_id,
+                "rollback_failed",
+                f"database_error: {exc}; rollback_error: {rollback_error}",
+                row=row,
+            )
+        return _failed_result(selected_id, "database_error", str(exc), row=row)
+
+    try:
+        update_document_path_metadata(row["path"], str(target))
+    except Exception as exc:
+        logger.exception("ChromaDB metadata update failed after rename: %s -> %s", source, target)
+        rollback_error = _rollback_file_and_db(row, target, source)
+        if rollback_error:
+            return _failed_result(
+                selected_id,
+                "rollback_failed",
+                f"vector_database_error: {exc}; rollback_error: {rollback_error}",
+                row=row,
+            )
+        return _failed_result(selected_id, "vector_database_error", str(exc), row=row)
+
+    return {
+        "id": selected_id,
+        "status": "success",
+        "old_name": row["name"],
+        "new_name": target.name,
+        "old_path": row["path"],
+        "new_path": str(target),
+    }
+
+
+def _rollback_file_rename(current: Path, original: Path) -> str:
+    try:
+        if current.exists() and not original.exists():
+            current.rename(original)
+        return ""
+    except OSError as exc:
+        logger.exception("File rollback failed: %s -> %s", current, original)
+        return str(exc)
+
+
+def _rollback_file_and_db(row: dict, current: Path, original: Path) -> str:
+    file_error = _rollback_file_rename(current, original)
+    db_error = ""
+    try:
+        update_document_path(str(current), row["path"], clear_recommended_name=False)
+        update_analysis(row["path"], {
+            "recommended_name": row.get("recommended_name", ""),
+            "recommended_folder": row.get("recommended_folder", ""),
+            "summary": row.get("summary", ""),
+            "confidence": row.get("confidence", 0),
+            "tags": row.get("tags", []),
+        })
+    except Exception as exc:
+        logger.exception("SQLite rollback failed: %s -> %s", current, original)
+        db_error = str(exc)
+    return "; ".join(error for error in (file_error, db_error) if error)
+
+
+def _apply_response(applied: int = 0, results: list[dict] | None = None) -> dict:
+    results = results or []
+    failed = sum(1 for result in results if result.get("status") == "failed")
+    if failed == 0:
+        status = "ok"
+    elif applied > 0:
+        status = "partial"
+    else:
+        status = "failed"
+    return {
+        "applied": applied,
+        "status": status,
+        "requested": len(results),
+        "failed": failed,
+        "results": results,
+    }
+
+
+def _failed_result(selected_id: str, reason: str, message: str, row: dict | None = None) -> dict:
+    result = {
+        "id": selected_id,
+        "status": "failed",
+        "reason": reason,
+        "message": message,
+    }
+    if row:
+        result.update({
+            "old_name": row.get("name", ""),
+            "old_path": row.get("path", ""),
+        })
+    return result
+
+
+def _requested_ids(request: ApplyRequest) -> list[str]:
+    ids = [str(item) for item in request.ids]
+    if not ids:
+        ids = [str(item.id) for item in request.items]
+    seen = set()
+    unique_ids = []
+    for item_id in ids:
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        unique_ids.append(item_id)
+    return unique_ids
+
+
+def _build_safe_rename(row: dict, requested_name: str) -> tuple[str, str]:
+    raw_name = (requested_name or "").strip()
+    if not raw_name:
+        return "", "empty_name"
+
+    if any(char in raw_name for char in WINDOWS_FORBIDDEN_CHARS):
+        return "", "path_not_allowed"
+
+    path = Path(raw_name)
+    if path.is_absolute() or raw_name in {".", ".."} or path.name != raw_name:
+        return "", "path_not_allowed"
+
+    source_suffix = Path(row["path"]).suffix or f".{str(row.get('ext', '')).lower()}"
+    base_name = Path(raw_name).stem if Path(raw_name).suffix else raw_name
+    base_name = base_name.strip()
+    if not base_name:
+        return "", "empty_name"
+    if base_name in {".", ".."} or base_name.endswith(".") or base_name.endswith(" "):
+        return "", "invalid_name"
+    if base_name.upper() in WINDOWS_RESERVED_NAMES:
+        return "", "invalid_name"
+    if any(char in base_name for char in WINDOWS_FORBIDDEN_CHARS):
+        return "", "invalid_name"
+
+    return f"{base_name}{source_suffix}", ""
 
 
 def _target_folder(parent: str, recommended_folder: str) -> Path:
@@ -339,10 +618,11 @@ def _search_item(row: dict, score: int) -> dict:
 
 def _search_item_from_hit(hit: dict) -> dict:
     metadata = hit["metadata"]
+    path = metadata.get("path") or str(Path(metadata.get("parent", "")) / metadata.get("name", ""))
     return {
         "name": metadata.get("name", ""),
         "ext": metadata.get("ext", ""),
-        "path": metadata.get("parent", ""),
+        "path": path,
         "modified": "",
         "score": hit["score"],
         "snippet": metadata.get("snippet") or hit.get("document", "")[:300],

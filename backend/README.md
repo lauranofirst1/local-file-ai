@@ -1,6 +1,7 @@
 # LocalFile AI Backend
 
 FastAPI 기반 로컬 파일 분석 서버입니다. Electron 앱은 기본적으로 `http://127.0.0.1:8000`을 호출합니다.
+PDF는 첫 페이지, TXT/MD/DOCX/HWPX/HWP는 앞부분 텍스트만 추출해 경량 인덱싱합니다.
 
 ## 실행
 

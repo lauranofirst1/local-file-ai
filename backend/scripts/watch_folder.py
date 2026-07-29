@@ -39,7 +39,7 @@ def index_path(path: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Watch a folder and index new PDF/TXT/MD files.")
+    parser = argparse.ArgumentParser(description="Watch a folder and index new supported documents.")
     parser.add_argument("path", type=Path)
     parser.add_argument("--recursive", action="store_true")
     args = parser.parse_args()

@@ -5,7 +5,7 @@ API 요청/응답에 사용하는 Pydantic 모델을 모아둔 파일입니다.
 FE와 협업할 때 응답 형태를 예측하기 쉬워집니다.
 """
 
-from typing import List
+from typing import Any, List
 
 from pydantic import BaseModel
 
@@ -17,14 +17,14 @@ class ExtractPathRequest(BaseModel):
 
 
 class ExtractedDocument(BaseModel):
-    """문서 하나의 텍스트 추출 결과입니다."""
+    """문서 하나에서 검색/추천용으로 추출한 경량 텍스트 결과입니다."""
 
     path: str
     name: str
     extension: str
-    # raw_text는 PDF에서 최대한 그대로 뽑은 원문 확인용 텍스트입니다.
+    # raw_text는 PDF 첫 페이지 또는 TXT/MD 앞부분에서 그대로 뽑은 원문 확인용 텍스트입니다.
     raw_text: str = ""
-    # normalized_text는 검색, 요약, 임베딩에 쓰기 좋게 정리한 텍스트입니다.
+    # normalized_text는 검색, 요약, 임베딩에 쓰기 좋게 정리한 경량 텍스트입니다.
     normalized_text: str = ""
     # preview_text는 max_chars 기준으로 단어 중간을 피해서 자른 화면 표시용 텍스트입니다.
     preview_text: str = ""
@@ -189,13 +189,13 @@ class MoveResponse(BaseModel):
 
 
 class ApplyItem(BaseModel):
-    id: str
+    id: str | int
     name: str = ""
     target_folder: str = ""
 
 
 class ApplyRequest(BaseModel):
-    ids: List[str]
+    ids: List[str | int] = []
     items: List[ApplyItem] = []
 
     class Config:
@@ -210,9 +210,23 @@ class ApplyRequest(BaseModel):
 class ApplyResponse(BaseModel):
     applied: int
     status: str
+    requested: int = 0
+    failed: int = 0
+    results: List[dict[str, Any]] = []
 
     class Config:
-        json_schema_extra = {"example": {"applied": 2, "status": "ok"}}
+        json_schema_extra = {
+            "example": {
+                "applied": 1,
+                "status": "partial",
+                "requested": 2,
+                "failed": 1,
+                "results": [
+                    {"id": "1", "status": "success", "old_name": "report.pdf", "new_name": "report_summary.pdf"},
+                    {"id": "2", "status": "failed", "reason": "target_exists"},
+                ],
+            }
+        }
 
 
 class ReanalyzeResponse(BaseModel):

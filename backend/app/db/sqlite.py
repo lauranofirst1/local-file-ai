@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from ..core.config import SQLITE_PATH
 
@@ -15,11 +16,19 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def connect(db_path: Path = SQLITE_PATH) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path = SQLITE_PATH) -> Iterator[sqlite3.Connection]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(db_path))
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def init_db(db_path: Path = SQLITE_PATH) -> None:
@@ -54,6 +63,40 @@ def init_db(db_path: Path = SQLITE_PATH) -> None:
             )
             """
         )
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+
+def set_setting(key: str, value: str, db_path: Path = SQLITE_PATH) -> None:
+    init_db(db_path)
+    with connect(db_path) as db:
+        db.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at
+            """,
+            (key, value, _utc_now()),
+        )
+
+
+def get_setting(key: str, db_path: Path = SQLITE_PATH) -> str:
+    init_db(db_path)
+    with connect(db_path) as db:
+        row = db.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            (key,),
+        ).fetchone()
+    return str(row["value"]) if row else ""
 
 
 def upsert_document(item: dict[str, Any], db_path: Path = SQLITE_PATH) -> None:
@@ -133,7 +176,12 @@ def update_analysis(path: str, analysis: dict[str, Any], db_path: Path = SQLITE_
         )
 
 
-def update_document_path(old_path: str, new_path: str, db_path: Path = SQLITE_PATH) -> None:
+def update_document_path(
+    old_path: str,
+    new_path: str,
+    db_path: Path = SQLITE_PATH,
+    clear_recommended_name: bool = False,
+) -> None:
     init_db(db_path)
     path = Path(new_path).expanduser()
     stat = path.stat() if path.exists() else None
@@ -142,7 +190,8 @@ def update_document_path(old_path: str, new_path: str, db_path: Path = SQLITE_PA
             """
             UPDATE documents
             SET path = ?, name = ?, ext = ?, parent = ?, size_bytes = ?,
-                modified_at = ?, indexed_at = ?
+                modified_at = ?, indexed_at = ?,
+                recommended_name = CASE WHEN ? THEN '' ELSE recommended_name END
             WHERE path = ?
             """,
             (
@@ -153,8 +202,18 @@ def update_document_path(old_path: str, new_path: str, db_path: Path = SQLITE_PA
                 stat.st_size if stat else 0,
                 datetime.fromtimestamp(stat.st_mtime).date().isoformat() if stat else "",
                 _utc_now(),
+                1 if clear_recommended_name else 0,
                 str(Path(old_path).expanduser()),
             ),
+        )
+
+
+def delete_document(path: str, db_path: Path = SQLITE_PATH) -> None:
+    init_db(db_path)
+    with connect(db_path) as db:
+        db.execute(
+            "DELETE FROM documents WHERE path = ?",
+            (str(Path(path).expanduser()),),
         )
 
 

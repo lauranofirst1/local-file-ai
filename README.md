@@ -12,17 +12,17 @@ LocalFile AI는 사용자의 PC 안에서만 동작하는 로컬 파일 정리 �
 Electron 기반 프론트엔드와 FastAPI 기반 백엔드를 함께 사용해, 선택한 폴더의 문서를 분석하고 파일 검색, 파일명 추천, 폴더 이동 추천 기능을 제공합니다.
 
 이 프로젝트는 외부 서버에 파일을 업로드하지 않고 로컬 환경에서 문서를 처리하는 것을 목표로 합니다.
-PDF, TXT, MD 파일의 텍스트를 추출하고 SQLite에 문서 정보를 저장하며, Ollama와 ChromaDB를 사용할 수 있는 환경에서는 문서 텍스트를 벡터로 변환해 의미 기반 검색과 AI 추천 기능까지 수행할 수 있습니다.
+PDF는 첫 페이지, TXT/MD/DOCX/HWPX/HWP는 앞부분 텍스트만 추출하고 SQLite에 문서 정보를 저장합니다. Ollama와 ChromaDB를 사용할 수 있는 환경에서는 이 경량 텍스트를 벡터로 변환해 의미 기반 검색과 AI 추천 기능까지 수행할 수 있습니다.
 
 ### 주요 기능
 
 - Electron + Vite + React + TypeScript 기반 데스크톱 앱
 - FastAPI 기반 로컬 백엔드 서버
-- PDF, TXT, MD 문서 텍스트 추출
+- PDF 첫 페이지 및 TXT/MD/DOCX/HWPX/HWP 앞부분 텍스트 추출
 - SQLite 기반 로컬 파일 메타데이터 저장
-- ChromaDB 기반 문서 벡터 저장
+- ChromaDB 기반 경량 문서 벡터 저장
 - Ollama 모델을 이용한 파일명 및 폴더 추천
-- Watchdog을 이용한 폴더 감시 및 새 파일 자동 인덱싱
+- Watchdog을 이용한 선택 폴더 감시 및 변경 파일 자동 인덱싱
 - 실제 기능용 `/files/*` 라우트 제공
 
 ### 프로젝트 구조
@@ -148,7 +148,8 @@ npm run backend:init-db
 
 ### 7. 폴더 감시 실행
 
-특정 폴더에 새 PDF, TXT, MD 파일이 들어오는 것을 감지하려면 다음 명령을 사용합니다.
+앱에서는 `/files/index`로 선택한 폴더를 서버가 켜져 있는 동안 자동 감시합니다.
+백엔드만 따로 특정 폴더의 새 지원 문서를 감지하려면 다음 명령을 사용할 수 있습니다.
 
 ```bash
 cd local-file-ai/backend
