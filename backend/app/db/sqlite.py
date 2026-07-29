@@ -217,6 +217,33 @@ def delete_document(path: str, db_path: Path = SQLITE_PATH) -> None:
         )
 
 
+def prune_documents_under_root(
+    root_path: str,
+    keep_paths: list[str],
+    db_path: Path = SQLITE_PATH,
+) -> list[str]:
+    """Delete stale documents under a newly selected root that were not scanned this time."""
+    init_db(db_path)
+    root = Path(root_path).expanduser().resolve()
+    keep = {str(Path(path).expanduser().resolve()) for path in keep_paths}
+    deleted = []
+
+    with connect(db_path) as db:
+        rows = db.execute("SELECT path FROM documents").fetchall()
+        for row in rows:
+            stored = Path(row["path"]).expanduser()
+            try:
+                resolved = stored.resolve()
+            except OSError:
+                resolved = stored
+            if str(resolved) in keep:
+                continue
+            if resolved.parent == root or root in resolved.parents:
+                db.execute("DELETE FROM documents WHERE path = ?", (row["path"],))
+                deleted.append(row["path"])
+    return deleted
+
+
 def get_document(path: str, db_path: Path = SQLITE_PATH) -> dict[str, Any] | None:
     init_db(db_path)
     with connect(db_path) as db:
