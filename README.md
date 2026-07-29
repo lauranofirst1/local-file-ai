@@ -1,0 +1,173 @@
+# LocalFile AI
+
+| [1. 프로젝트 소개](#1-프로젝트-소개) | [2. 실행 방법](#2-실행-방법) | [3. 라이선스](#3-라이선스) |
+| --- | --- | --- |
+| 로컬 파일 정리 앱의 목적과 구조 | 프론트엔드, 백엔드, Watchdog 실행 | 과제/학습 목적 라이선스 안내 |
+
+---
+
+## 1. 프로젝트 소개
+
+LocalFile AI는 사용자의 PC 안에서만 동작하는 로컬 파일 정리 데스크톱 프로그램입니다.
+Electron 기반 프론트엔드와 FastAPI 기반 백엔드를 함께 사용해, 선택한 폴더의 문서를 분석하고 파일 검색, 파일명 추천, 폴더 이동 추천 기능을 제공합니다.
+
+이 프로젝트는 외부 서버에 파일을 업로드하지 않고 로컬 환경에서 문서를 처리하는 것을 목표로 합니다.
+PDF, TXT, MD 파일의 텍스트를 추출하고 SQLite에 문서 정보를 저장하며, Ollama와 ChromaDB를 사용할 수 있는 환경에서는 문서 텍스트를 벡터로 변환해 의미 기반 검색과 AI 추천 기능까지 수행할 수 있습니다.
+
+### 주요 기능
+
+- Electron + Vite + React + TypeScript 기반 데스크톱 앱
+- FastAPI 기반 로컬 백엔드 서버
+- PDF, TXT, MD 문서 텍스트 추출
+- SQLite 기반 로컬 파일 메타데이터 저장
+- ChromaDB 기반 문서 벡터 저장
+- Ollama 모델을 이용한 파일명 및 폴더 추천
+- Watchdog을 이용한 폴더 감시 및 새 파일 자동 인덱싱
+- 프론트엔드 연동용 `/mock/*`, 실제 기능용 `/files/*`, 호환용 `/api/*` 라우트 제공
+
+### 프로젝트 구조
+
+```txt
+FE1-main/
+  backend/              # FastAPI 백엔드
+    app/
+      ai/               # Ollama, ChromaDB 연동
+      api/routes/       # FastAPI 라우터
+      contracts/        # API 응답 모델
+      db/               # SQLite 저장 로직
+      extraction/       # 문서 텍스트 추출 로직
+    scripts/            # DB 초기화, 폴더 감시, 데이터셋 생성 스크립트
+    requirements.txt
+  electron/             # Electron main/preload
+  src/                  # React 프론트엔드
+  public/               # 정적 아이콘 리소스
+```
+
+[다음 페이지: 실행 방법](#2-실행-방법)
+
+---
+
+## 2. 실행 방법
+
+### 사전 준비
+
+다음 프로그램이 필요합니다.
+
+- Node.js
+- npm
+- Python 3
+- Ollama, 선택 사항
+
+Ollama 기반 AI 추천과 ChromaDB 벡터 검색까지 확인하려면 아래 모델을 설치합니다.
+
+```bash
+ollama pull qwen2.5:7b
+ollama pull bge-m3
+```
+
+Ollama가 없어도 FastAPI 서버, Mock API, 텍스트 추출, SQLite 저장, fallback 추천 기능은 동작합니다.
+
+### 1. 프론트엔드 의존성 설치
+
+```bash
+cd FE1-main
+npm install
+```
+
+### 2. 백엔드 가상환경 및 의존성 설치
+
+```bash
+npm run backend:install
+```
+
+### 3. 백엔드 서버 실행
+
+```bash
+npm run backend:dev
+```
+
+기본 서버 주소는 다음과 같습니다.
+
+```txt
+http://127.0.0.1:8000
+```
+
+상태 확인:
+
+```txt
+http://127.0.0.1:8000/health
+```
+
+### 4. 데스크톱 앱 실행
+
+새 터미널에서 실행합니다.
+
+```bash
+cd FE1-main
+npm run dev
+```
+
+Vite 개발 서버는 기본적으로 아래 주소에서 실행됩니다.
+
+```txt
+http://127.0.0.1:5173
+```
+
+### 5. SQLite DB 초기화
+
+```bash
+npm run backend:init-db
+```
+
+### 6. 폴더 감시 실행
+
+특정 폴더에 새 PDF, TXT, MD 파일이 들어오는 것을 감지하려면 다음 명령을 사용합니다.
+
+```bash
+cd backend
+.venv/bin/python scripts/watch_folder.py ~/Downloads --recursive
+```
+
+### 주요 백엔드 API
+
+```http
+GET  /health
+GET  /mock/search
+GET  /mock/rename
+GET  /mock/move
+POST /mock/reanalyze
+POST /preprocess/extract-first-page
+POST /files/index
+POST /files/analyze
+GET  /files/search
+GET  /files/rename
+GET  /files/move
+POST /files/reanalyze
+```
+
+### 환경변수
+
+예시는 `.env.example`과 `backend/.env.example`에 있습니다.
+
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_GENERATE_MODEL=qwen2.5:7b
+OLLAMA_EMBED_MODEL=bge-m3
+LOCAL_FILE_AI_SQLITE=./local_file_ai.sqlite3
+LOCAL_FILE_AI_CHROMA=./chroma_db
+```
+
+[이전 페이지: 프로젝트 소개](#1-프로젝트-소개) | [다음 페이지: 라이선스](#3-라이선스)
+
+---
+
+## 3. 라이선스
+
+이 프로젝트는 현재 별도의 오픈소스 라이선스를 지정하지 않았습니다.
+
+본 코드는 수업 과제 및 학습 목적의 프로젝트로 작성되었으며, 작성자 또는 팀의 허가 없이 상업적 이용, 재배포, 공개 저장소 업로드를 하지 않는 것을 전제로 합니다.
+
+추후 공개 배포가 필요할 경우 MIT, Apache-2.0 등 적절한 라이선스를 선택해 `LICENSE` 파일을 추가해야 합니다.
+
+[이전 페이지: 실행 방법](#2-실행-방법) | [처음으로](#localfile-ai)

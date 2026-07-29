@@ -1,0 +1,15 @@
+# FastAPI 서버 실행용
+fastapi
+uvicorn[standard]
+pydantic>=2
+eval_type_backport
+python-dotenv
+
+# PDF 첫 페이지 텍스트 추출용
+PyMuPDF
+
+# AI/RAG 실험 스크립트용
+chromadb
+requests
+reportlab
+watchdog
