@@ -1,8 +1,8 @@
 # LocalFile AI
 
-| [1. 프로젝트 소개](#1-프로젝트-소개) | [2. 실행 방법](#2-실행-방법) | [3. 라이선스](#3-라이선스) |
+| [1. 프로젝트 소개](#1-프로젝트-소개) | [2. 개발 환경 실행 방법](#2-개발-환경-실행-방법) | [3. 라이선스](#3-라이선스) |
 | --- | --- | --- |
-| 로컬 파일 정리 앱의 목적과 구조 | 프론트엔드, 백엔드, Watchdog 실행 | 과제/학습 목적 라이선스 안내 |
+| 로컬 파일 정리 앱의 목적과 구조 | 데스크톱 앱, 자동 백엔드, Watchdog 실행 | 과제/학습 목적 라이선스 안내 |
 
 ---
 
@@ -28,7 +28,7 @@ PDF, TXT, MD 파일의 텍스트를 추출하고 SQLite에 문서 정보를 저�
 ### 프로젝트 구조
 
 ```txt
-FE1-main/
+local-file-ai/
   backend/              # FastAPI 백엔드
     app/
       ai/               # Ollama, ChromaDB 연동
@@ -43,11 +43,14 @@ FE1-main/
   public/               # 정적 아이콘 리소스
 ```
 
-[다음 페이지: 실행 방법](#2-실행-방법)
+[다음 페이지: 개발 환경 실행 방법](#2-개발-환경-실행-방법)
 
 ---
 
-## 2. 실행 방법
+## 2. 개발 환경 실행 방법
+
+이 문서는 개발자와 팀원이 로컬에서 프로젝트를 실행하기 위한 안내입니다.
+일반 사용자용 설치 파일 배포 방식은 별도로 준비해야 합니다.
 
 ### 사전 준비
 
@@ -56,9 +59,9 @@ FE1-main/
 - Node.js
 - npm
 - Python 3
-- Ollama, 선택 사항
+- Ollama, AI 기능 확인 시 선택 사항
 
-Ollama 기반 AI 추천과 ChromaDB 벡터 검색까지 확인하려면 아래 모델을 설치합니다.
+Ollama 기반 AI 추천과 ChromaDB 벡터 검색까지 확인하려면 Ollama 설치 후 아래 모델을 내려받습니다.
 
 ```bash
 ollama pull qwen2.5:7b
@@ -67,64 +70,88 @@ ollama pull bge-m3
 
 Ollama가 없어도 FastAPI 서버, Mock API, 텍스트 추출, SQLite 저장, fallback 추천 기능은 동작합니다.
 
-### 1. 프론트엔드 의존성 설치
+### 1. 처음 설치
 
 ```bash
-cd FE1-main
+cd local-file-ai
 npm install
-```
-
-### 2. 백엔드 가상환경 및 의존성 설치
-
-```bash
 npm run backend:install
 ```
 
-### 3. 백엔드 서버 실행
+위 명령은 처음 한 번만 실행하면 됩니다.
+`npm install`은 Electron/React 앱 의존성을 설치하고, `npm run backend:install`은 `backend/.venv` 가상환경과 FastAPI 서버 의존성을 준비합니다.
+
+### 2. 환경변수 설정, 선택 사항
+
+기본 설정으로 실행할 때는 `.env` 파일을 만들지 않아도 됩니다.
+API 주소, Ollama 모델명, DB 저장 위치를 바꾸고 싶을 때만 예시 파일을 복사해서 수정합니다.
 
 ```bash
+cd local-file-ai
+cp .env.example .env
+cp backend/.env.example backend/.env
+```
+
+프론트엔드는 루트의 `.env`에서 `VITE_API_BASE_URL`을 읽고, 백엔드는 `backend/.env`에서 Ollama와 로컬 저장소 설정을 읽습니다.
+
+### 3. 데스크톱 앱 실행
+
+```bash
+cd local-file-ai
+npm run dev
+```
+
+Electron 앱이 실행되면 FastAPI 백엔드도 자동으로 함께 시작됩니다.
+앱이 완전히 종료되면 Electron 메인 프로세스가 실행한 백엔드 서버도 함께 종료됩니다.
+
+기본 주소는 다음과 같습니다.
+
+```txt
+앱: http://127.0.0.1:5173
+백엔드: http://127.0.0.1:8000
+상태 확인: http://127.0.0.1:8000/health
+```
+
+macOS에서는 창을 닫아도 앱이 백그라운드에 남을 수 있습니다.
+서버까지 종료하려면 앱을 완전히 종료합니다.
+
+### 4. 평소 실행
+
+처음 설치를 끝낸 뒤에는 아래 명령만 실행하면 됩니다.
+
+```bash
+cd local-file-ai
+npm run dev
+```
+
+### 5. 백엔드 서버만 따로 실행
+
+백엔드 API를 단독으로 개발하거나 디버깅할 때만 별도 터미널에서 실행합니다.
+
+```bash
+cd local-file-ai
 npm run backend:dev
 ```
 
-기본 서버 주소는 다음과 같습니다.
+이 경우 서버는 아래 주소에서 실행됩니다.
 
 ```txt
 http://127.0.0.1:8000
 ```
 
-상태 확인:
-
-```txt
-http://127.0.0.1:8000/health
-```
-
-### 4. 데스크톱 앱 실행
-
-새 터미널에서 실행합니다.
+### 6. SQLite DB 초기화
 
 ```bash
-cd FE1-main
-npm run dev
-```
-
-Vite 개발 서버는 기본적으로 아래 주소에서 실행됩니다.
-
-```txt
-http://127.0.0.1:5173
-```
-
-### 5. SQLite DB 초기화
-
-```bash
+cd local-file-ai
 npm run backend:init-db
 ```
 
-### 6. 폴더 감시 실행
+### 7. 폴더 감시 실행
 
 특정 폴더에 새 PDF, TXT, MD 파일이 들어오는 것을 감지하려면 다음 명령을 사용합니다.
 
 ```bash
-cd backend
+cd local-file-ai/backend
 .venv/bin/python scripts/watch_folder.py ~/Downloads --recursive
 ```
 
@@ -170,4 +197,4 @@ LOCAL_FILE_AI_CHROMA=./chroma_db
 
 추후 공개 배포가 필요할 경우 MIT, Apache-2.0 등 적절한 라이선스를 선택해 `LICENSE` 파일을 추가해야 합니다.
 
-[이전 페이지: 실행 방법](#2-실행-방법) | [처음으로](#localfile-ai)
+[이전 페이지: 개발 환경 실행 방법](#2-개발-환경-실행-방법) | [처음으로](#localfile-ai)
