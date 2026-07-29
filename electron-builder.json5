@@ -11,6 +11,22 @@
     "dist",
     "dist-electron"
   ],
+  "extraResources": [
+    {
+      "from": "backend",
+      "to": "backend",
+      "filter": [
+        "**/*",
+        "!**/.venv/**",
+        "!**/__pycache__/**",
+        "!**/*.pyc",
+        "!chroma_db/**",
+        "!local_file_ai.sqlite3",
+        "!model_test_results.csv",
+        "!mock/pdf/**"
+      ]
+    }
+  ],
   "mac": {
     "identity": null,
     "target": [

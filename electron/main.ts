@@ -1,4 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron'
+import { existsSync } from 'node:fs'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -23,6 +25,75 @@ export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST
 
 let win: BrowserWindow | null
+let backendProcess: ChildProcessWithoutNullStreams | null = null
+
+function getBackendRoot() {
+  if (VITE_DEV_SERVER_URL) {
+    return path.join(process.env.APP_ROOT, 'backend')
+  }
+
+  return path.join(process.resourcesPath, 'backend')
+}
+
+function getPythonCommand(backendRoot: string) {
+  const venvPython = process.platform === 'win32'
+    ? path.join(backendRoot, '.venv', 'Scripts', 'python.exe')
+    : path.join(backendRoot, '.venv', 'bin', 'python')
+
+  if (existsSync(venvPython)) {
+    return venvPython
+  }
+
+  return process.platform === 'win32' ? 'python' : 'python3'
+}
+
+function startBackendServer() {
+  if (backendProcess) {
+    return
+  }
+
+  const backendRoot = getBackendRoot()
+  if (!existsSync(path.join(backendRoot, 'main.py'))) {
+    console.warn(`Backend entry not found: ${backendRoot}`)
+    return
+  }
+
+  const pythonCommand = getPythonCommand(backendRoot)
+  backendProcess = spawn(
+    pythonCommand,
+    ['-m', 'uvicorn', 'main:app', '--host', '127.0.0.1', '--port', '8000'],
+    {
+      cwd: backendRoot,
+      env: {
+        ...process.env,
+        LOCAL_FILE_AI_SQLITE: process.env.LOCAL_FILE_AI_SQLITE || path.join(backendRoot, 'local_file_ai.sqlite3'),
+        LOCAL_FILE_AI_CHROMA: process.env.LOCAL_FILE_AI_CHROMA || path.join(backendRoot, 'chroma_db'),
+      },
+    },
+  )
+
+  backendProcess.stdout.on('data', (data) => {
+    console.log(`[backend] ${data.toString().trim()}`)
+  })
+
+  backendProcess.stderr.on('data', (data) => {
+    console.warn(`[backend] ${data.toString().trim()}`)
+  })
+
+  backendProcess.on('exit', (code, signal) => {
+    console.log(`[backend] exited code=${code ?? 'null'} signal=${signal ?? 'null'}`)
+    backendProcess = null
+  })
+}
+
+function stopBackendServer() {
+  if (!backendProcess) {
+    return
+  }
+
+  backendProcess.kill()
+  backendProcess = null
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -83,4 +154,9 @@ app.on('activate', () => {
   }
 })
 
-app.whenReady().then(createWindow)
+app.on('before-quit', stopBackendServer)
+
+app.whenReady().then(() => {
+  startBackendServer()
+  createWindow()
+})
