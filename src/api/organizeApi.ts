@@ -63,11 +63,11 @@ export const indexSelectedPath = async (path: string): Promise<IndexPathResponse
 };
 
 /**
- * 1. 파일명 변경 추천 목록 조회 (GET /mock/rename)
+ * 1. 파일명 변경 추천 목록 조회 (GET /files/rename)
  */
 export const getRenameRecommendations = async (): Promise<RenameRecommendation[]> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/rename`);
+    const response = await fetch(`${BASE_URL}/files/rename`);
     if (!response.ok) throw new Error('파일명 추천 조회 실패');
     
     const data = await response.json();
@@ -98,14 +98,23 @@ export const getRenameRecommendations = async (): Promise<RenameRecommendation[]
 };
 
 /**
- * 2. 파일명 변경 적용 모의 (POST /mock/rename/apply)
+ * 2. 파일명 변경 적용 (POST /files/rename/apply)
  */
-export const applyRenameRecommendations = async (selectedIds: string[]) => {
+export const applyRenameRecommendations = async (
+  selectedIds: string[],
+  recommendations: RenameRecommendation[] = []
+) => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/rename/apply`, {
+    const selectedIdSet = new Set(selectedIds.map(String));
+    const response = await fetch(`${BASE_URL}/files/rename/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: selectedIds }),
+      body: JSON.stringify({
+        ids: selectedIds,
+        items: recommendations
+          .filter((item) => selectedIdSet.has(String(item.id)))
+          .map((item) => ({ id: String(item.id), name: item.recommendedName })),
+      }),
     });
     return await response.json();
   } catch (error) {
@@ -114,17 +123,17 @@ export const applyRenameRecommendations = async (selectedIds: string[]) => {
 };
 
 /**
- * 3. 파일 이동 추천 목록, 전체 파일 배열, 전체 개수 조회 (GET /mock/move)
+ * 3. 파일 이동 추천 목록, 전체 파일 배열, 전체 개수 조회 (GET /files/move)
  */
 export const getStructureRecommendations = async (): Promise<StructureResult> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/move`);
+    const response = await fetch(`${BASE_URL}/files/move`);
     if (!response.ok) throw new Error('폴더 구조 추천 조회 실패');
     
     const data = await response.json();
     const items = data.recommendations || data.items || (Array.isArray(data) ? data : []);
 
-    //  1. 백엔드 CURRENT_FILES_SAMPLE 매핑
+    //  1. 백엔드 current_files 매핑
     const rawFiles = data.current_files || [];
     const mappedCurrentFiles: CurrentFileItem[] = rawFiles.map((file: any, index: number) => ({
       id: String(file.id || index + 1),
@@ -165,14 +174,23 @@ export const getStructureRecommendations = async (): Promise<StructureResult> =>
 };
 
 /**
- * 4. 파일 이동 적용 모의 (POST /mock/move/apply)
+ * 4. 파일 이동 적용 (POST /files/move/apply)
  */
-export const applyStructureRecommendations = async (selectedIds: string[]) => {
+export const applyStructureRecommendations = async (
+  selectedIds: string[],
+  recommendations: StructureRecommendation[] = []
+) => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/move/apply`, {
+    const selectedIdSet = new Set(selectedIds.map(String));
+    const response = await fetch(`${BASE_URL}/files/move/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: selectedIds }),
+      body: JSON.stringify({
+        ids: selectedIds,
+        items: recommendations
+          .filter((item) => selectedIdSet.has(String(item.id)))
+          .map((item) => ({ id: String(item.id), target_folder: item.targetFolder })),
+      }),
     });
     return await response.json();
   } catch (error) {
@@ -181,13 +199,14 @@ export const applyStructureRecommendations = async (selectedIds: string[]) => {
 };
 
 /**
- * 5. 재분석 모의 (POST /mock/reanalyze)
+ * 5. 재분석 (POST /files/reanalyze)
  */
 export const reanalyzeProject = async (): Promise<ReanalyzeResponse | null> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/reanalyze`, {
+    const response = await fetch(`${BASE_URL}/files/reanalyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
     });
     if (!response.ok) throw new Error('재분석 요청 실패');
     return await response.json();

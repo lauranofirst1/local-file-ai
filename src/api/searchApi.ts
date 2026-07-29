@@ -36,7 +36,7 @@ export interface ApplyResponse {
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 
 /**
- * 1. [GET /mock/search] 동적 검색 API 호출 (기존 코드)
+ * 1. [GET /files/search] 동적 검색 API 호출
  */
 export const fetchSearchResults = async (
   q: string = '',
@@ -46,7 +46,7 @@ export const fetchSearchResults = async (
 ): Promise<SearchResult[]> => {
   try {
     const params = new URLSearchParams({ q, types, date, sort });
-    const response = await fetch(`${BASE_URL}/mock/search?${params.toString()}`);
+    const response = await fetch(`${BASE_URL}/files/search?${params.toString()}`);
 
     if (!response.ok) {
       throw new Error(`검색 API 요청 실패 (${response.status})`);
@@ -85,11 +85,11 @@ export const fetchSearchResults = async (
 // =========================================================
 
 /**
- * 2. [GET /mock/rename] AI 파일명 변경 추천 목록 수신
+ * 2. [GET /files/rename] AI 파일명 변경 추천 목록 수신
  */
 export const fetchRenameRecommendations = async (): Promise<RenameRecommendation[]> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/rename`);
+    const response = await fetch(`${BASE_URL}/files/rename`);
     if (!response.ok) {
       throw new Error(`Rename API 요청 실패 (${response.status})`);
     }
@@ -102,11 +102,11 @@ export const fetchRenameRecommendations = async (): Promise<RenameRecommendation
 };
 
 /**
- * 3. [GET /mock/move] AI 폴더 이동 추천 목록 수신
+ * 3. [GET /files/move] AI 폴더 이동 추천 목록 수신
  */
 export const fetchMoveRecommendations = async (): Promise<MoveRecommendation[]> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/move`);
+    const response = await fetch(`${BASE_URL}/files/move`);
     if (!response.ok) {
       throw new Error(`Move API 요청 실패 (${response.status})`);
     }
@@ -119,11 +119,11 @@ export const fetchMoveRecommendations = async (): Promise<MoveRecommendation[]> 
 };
 
 /**
- * 4. [POST /mock/apply] 선택한 추천 항목 적용 요청
+ * 4. [POST /files/rename/apply] 선택한 파일명 추천 적용 요청
  */
 export const applyRecommendations = async (selectedIds: string[]): Promise<ApplyResponse | null> => {
   try {
-    const response = await fetch(`${BASE_URL}/mock/apply`, {
+    const response = await fetch(`${BASE_URL}/files/rename/apply`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

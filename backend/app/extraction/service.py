@@ -117,7 +117,7 @@ def iter_supported_files(target_path: str) -> Iterable[Path]:
     if not path.is_dir():
         raise ValueError(f"Not a file or directory: {path}")
 
-    # 샘플 문서가 `mock/pdf/...`처럼 하위 폴더에 있을 수 있어 재귀적으로 찾습니다.
+    # 사용자가 선택한 폴더 안의 하위 폴더까지 재귀적으로 찾습니다.
     # 정렬해서 반환하면 같은 폴더를 여러 번 실행해도 결과 순서가 안정적입니다.
     for child in sorted(path.rglob("*")):
         if is_supported_text_file(child):

@@ -8,7 +8,7 @@ def create_app():
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
 
-    from .api.routes import compat, files, health, mock, preprocess
+    from .api.routes import compat, files, health, preprocess
 
     app = FastAPI(title="Local File AI Backend")
 
@@ -26,9 +26,6 @@ def create_app():
 
     # 기본 서버 확인용 라우터입니다.
     app.include_router(health.router)
-
-    # FE가 백엔드 연동을 먼저 테스트할 수 있도록 더미 데이터를 제공합니다.
-    app.include_router(mock.router)
 
     # 실제 파일 인덱싱, 검색, 분석 API입니다.
     app.include_router(files.router)

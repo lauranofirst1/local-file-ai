@@ -1,8 +1,9 @@
-"""Real file indexing, search, and analysis API routes."""
+"""Real file indexing, search, analysis, and organization API routes."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -11,6 +12,8 @@ from ...ai.ollama import analyze_document
 from ...contracts.api import (
     AnalyzeRequest,
     AnalyzeResponse,
+    ApplyRequest,
+    ApplyResponse,
     ExtractedDocument,
     IndexPathRequest,
     IndexPathResponse,
@@ -20,7 +23,14 @@ from ...contracts.api import (
     RenameResponse,
     SearchResponse,
 )
-from ...db.sqlite import get_document, list_documents, search_documents, update_analysis, upsert_document
+from ...db.sqlite import (
+    get_document,
+    list_documents,
+    search_documents,
+    update_analysis,
+    update_document_path,
+    upsert_document,
+)
 from ...extraction.service import extract_from_path
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -75,7 +85,6 @@ async def index_path(request: IndexPathRequest):
     )
 
 
-# FE 전달 엔드포인트와 겹치는 실제 기능: Mock 파일 분석 | POST /mock/analyze
 # 현재 실제 경로: POST /files/analyze
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze(request: AnalyzeRequest):
@@ -99,7 +108,6 @@ async def analyze(request: AnalyzeRequest):
     return _analysis_response(document["path"], analysis)
 
 
-# FE 전달 엔드포인트와 겹치는 실제 기능: 검색 (FE 검색 바 대체) | GET /mock/search
 # 현재 실제 경로: GET /files/search
 @router.get("/search", response_model=SearchResponse)
 async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
@@ -121,7 +129,6 @@ async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
     return {"count": len(items), "items": items}
 
 
-# FE 전달 엔드포인트와 겹치는 실제 기능: 파일명 변경 추천 | GET /mock/rename
 # 현재 실제 경로: GET /files/rename
 @router.get("/rename", response_model=RenameResponse)
 async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
@@ -140,7 +147,6 @@ async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     return {"count": len(items), "items": items}
 
 
-# FE 전달 엔드포인트와 겹치는 실제 기능: 파일 이동 추천 | GET /mock/move
 # 현재 실제 경로: GET /files/move
 @router.get("/move", response_model=MoveResponse)
 async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
@@ -163,7 +169,62 @@ async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     return {"current_files": current_files, "recommendations": recommendations}
 
 
-# FE 전달 엔드포인트와 겹치는 실제 기능: 재분석 (모의) | POST /mock/reanalyze
+@router.post("/rename/apply", response_model=ApplyResponse)
+async def apply_rename_recommendations(request: ApplyRequest):
+    """Apply selected filename recommendations to the local filesystem."""
+    rows = [row for row in list_documents(limit=200) if row.get("recommended_name")]
+    selected = _selected_row_pairs(rows, request.ids)
+    apply_items = {item.id: item for item in request.items}
+    applied = 0
+    skipped = 0
+
+    for selected_id, row in selected:
+        recommended_name = apply_items.get(selected_id, None).name if selected_id in apply_items else row["recommended_name"]
+        source = Path(row["path"])
+        target = source.with_name(recommended_name)
+        if not _is_safe_filename(recommended_name) or not source.exists() or target.exists():
+            skipped += 1
+            continue
+
+        source.rename(target)
+        update_document_path(row["path"], str(target))
+        applied += 1
+
+    status = "ok" if skipped == 0 else "partial"
+    return {"applied": applied, "status": status}
+
+
+@router.post("/move/apply", response_model=ApplyResponse)
+async def apply_move_recommendations(request: ApplyRequest):
+    """Apply selected folder recommendations to the local filesystem."""
+    rows = [row for row in list_documents(limit=200) if row.get("recommended_folder")]
+    selected = _selected_row_pairs(rows, request.ids)
+    apply_items = {item.id: item for item in request.items}
+    applied = 0
+    skipped = 0
+
+    for selected_id, row in selected:
+        recommended_folder = (
+            apply_items[selected_id].target_folder
+            if selected_id in apply_items and apply_items[selected_id].target_folder
+            else row["recommended_folder"]
+        )
+        source = Path(row["path"])
+        target_folder = _target_folder(row["parent"], recommended_folder)
+        target = target_folder / row["name"]
+        if not source.exists() or target.exists():
+            skipped += 1
+            continue
+
+        target_folder.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        update_document_path(row["path"], str(target))
+        applied += 1
+
+    status = "ok" if skipped == 0 else "partial"
+    return {"applied": applied, "status": status}
+
+
 # 현재 실제 경로: POST /files/reanalyze
 @router.post("/reanalyze", response_model=ReanalyzeResponse)
 async def reanalyze(request: ReanalyzeRequest):
@@ -212,6 +273,27 @@ def _fallback_analysis(item: dict) -> dict:
         "tags": tags or ["자동분류"],
         "category": "reference",
     }
+
+
+def _selected_row_pairs(rows: list[dict], ids: list[str]) -> list[tuple[str, dict]]:
+    selected_ids = {str(item) for item in ids}
+    return [
+        (str(index), row)
+        for index, row in enumerate(rows, start=1)
+        if str(index) in selected_ids
+    ]
+
+
+def _is_safe_filename(filename: str) -> bool:
+    path = Path(filename)
+    return bool(filename.strip()) and path.name == filename and not path.is_absolute()
+
+
+def _target_folder(parent: str, recommended_folder: str) -> Path:
+    target = Path(recommended_folder).expanduser()
+    if target.is_absolute():
+        return target
+    return Path(parent) / target
 
 
 def _analysis_response(path: str, analysis: dict) -> AnalyzeResponse:

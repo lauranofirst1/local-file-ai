@@ -22,8 +22,7 @@
         "!**/*.pyc",
         "!chroma_db/**",
         "!local_file_ai.sqlite3",
-        "!model_test_results.csv",
-        "!mock/pdf/**"
+        "!model_test_results.csv"
       ]
     }
   ],

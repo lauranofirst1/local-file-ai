@@ -213,7 +213,7 @@ export default function OrganizeView({
   const handleApplySelected = async () => {
     if (activeTab === 'rename') {
       if (selectedRenameIds.length === 0) return;
-      await applyRenameRecommendations(selectedRenameIds);
+      await applyRenameRecommendations(selectedRenameIds, renameList);
       
       const renameMap = new Map<string, string>();
       renameList.forEach((item) => {
@@ -242,7 +242,7 @@ export default function OrganizeView({
       setSelectedRenameIds([]);
     } else {
       if (selectedMoveIds.length === 0) return;
-      await applyStructureRecommendations(selectedMoveIds);
+      await applyStructureRecommendations(selectedMoveIds, structureList);
       
       const moveMap = new Map<string, string>();
       structureList.forEach((item) => {

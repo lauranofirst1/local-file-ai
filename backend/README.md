@@ -44,16 +44,14 @@ python3 -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 ```http
 GET  /health
-GET  /mock/search
-GET  /mock/rename
-GET  /mock/move
-POST /mock/reanalyze
 POST /preprocess/extract-first-page
 POST /files/index
 POST /files/analyze
 GET  /files/search
 GET  /files/rename
+POST /files/rename/apply
 GET  /files/move
+POST /files/move/apply
 POST /files/reanalyze
 ```
 

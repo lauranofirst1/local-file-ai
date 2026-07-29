@@ -133,6 +133,31 @@ def update_analysis(path: str, analysis: dict[str, Any], db_path: Path = SQLITE_
         )
 
 
+def update_document_path(old_path: str, new_path: str, db_path: Path = SQLITE_PATH) -> None:
+    init_db(db_path)
+    path = Path(new_path).expanduser()
+    stat = path.stat() if path.exists() else None
+    with connect(db_path) as db:
+        db.execute(
+            """
+            UPDATE documents
+            SET path = ?, name = ?, ext = ?, parent = ?, size_bytes = ?,
+                modified_at = ?, indexed_at = ?
+            WHERE path = ?
+            """,
+            (
+                str(path),
+                path.name,
+                path.suffix.lstrip(".").upper(),
+                str(path.parent),
+                stat.st_size if stat else 0,
+                datetime.fromtimestamp(stat.st_mtime).date().isoformat() if stat else "",
+                _utc_now(),
+                str(Path(old_path).expanduser()),
+            ),
+        )
+
+
 def get_document(path: str, db_path: Path = SQLITE_PATH) -> dict[str, Any] | None:
     init_db(db_path)
     with connect(db_path) as db:

@@ -1,4 +1,0 @@
-Hybrid traffic scheduling summary
-
-This sample document describes scheduling strategies for time-sensitive network traffic.
-It is used as local-only test data for semantic search, file indexing, and preview extraction.

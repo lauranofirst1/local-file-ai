@@ -23,7 +23,7 @@ PDF, TXT, MD 파일의 텍스트를 추출하고 SQLite에 문서 정보를 저�
 - ChromaDB 기반 문서 벡터 저장
 - Ollama 모델을 이용한 파일명 및 폴더 추천
 - Watchdog을 이용한 폴더 감시 및 새 파일 자동 인덱싱
-- 프론트엔드 연동용 `/mock/*`, 실제 기능용 `/files/*`, 호환용 `/api/*` 라우트 제공
+- 실제 기능용 `/files/*`, 호환용 `/api/*` 라우트 제공
 
 ### 프로젝트 구조
 
@@ -68,7 +68,7 @@ ollama pull qwen2.5:7b
 ollama pull bge-m3
 ```
 
-Ollama가 없어도 FastAPI 서버, Mock API, 텍스트 추출, SQLite 저장, fallback 추천 기능은 동작합니다.
+Ollama가 없어도 FastAPI 서버, 텍스트 추출, SQLite 저장, fallback 추천 기능은 동작합니다.
 
 ### 1. 처음 설치
 
@@ -159,16 +159,14 @@ cd local-file-ai/backend
 
 ```http
 GET  /health
-GET  /mock/search
-GET  /mock/rename
-GET  /mock/move
-POST /mock/reanalyze
 POST /preprocess/extract-first-page
 POST /files/index
 POST /files/analyze
 GET  /files/search
 GET  /files/rename
+POST /files/rename/apply
 GET  /files/move
+POST /files/move/apply
 POST /files/reanalyze
 ```
 

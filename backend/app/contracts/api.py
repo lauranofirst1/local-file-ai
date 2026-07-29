@@ -43,35 +43,6 @@ class ExtractPathResponse(BaseModel):
     content: str = ""
 
 
-class MockAnalyzeRequest(BaseModel):
-    """FE가 분석 요청을 보낼 때 사용할 최소 입력값입니다."""
-
-    path: str
-
-
-class MockAnalyzeResponse(BaseModel):
-    """AI/RAG 완성 전까지 FE가 화면 개발에 사용할 가짜 분석 결과입니다."""
-
-    original_path: str
-    recommended_name: str
-    recommended_folder: str
-    summary: str
-    confidence: float
-    tags: List[str]
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "original_path": "/Users/alex/Documents/report.pdf",
-                "recommended_name": "report_summary.pdf",
-                "recommended_folder": "업무/프로젝트A",
-                "summary": "프로젝트 A의 진행 상황과 다음 단계(요약): 1) 데이터 수집 완료, 2) 모델 학습 진행 필요, 3) 배포 계획 수립.",
-                "confidence": 0.91,
-                "tags": ["프로젝트A", "요약", "업무"]
-            }
-        }
-
-
 # --- 추가된 문서/응답 모델 ---
 class SearchItem(BaseModel):
     name: str
@@ -217,11 +188,23 @@ class MoveResponse(BaseModel):
         }
 
 
+class ApplyItem(BaseModel):
+    id: str
+    name: str = ""
+    target_folder: str = ""
+
+
 class ApplyRequest(BaseModel):
     ids: List[str]
+    items: List[ApplyItem] = []
 
     class Config:
-        json_schema_extra = {"example": {"ids": ["value", "tsn"]}}
+        json_schema_extra = {
+            "example": {
+                "ids": ["1", "2"],
+                "items": [{"id": "1", "name": "report_summary.pdf"}],
+            }
+        }
 
 
 class ApplyResponse(BaseModel):
