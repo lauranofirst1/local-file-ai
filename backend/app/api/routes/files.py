@@ -46,7 +46,9 @@ def _confidence_percent(value: object) -> int:
     return max(0, min(100, int(round(number))))
 
 
-# FE 전달 엔드포인트 표에는 없음: 실제 인덱싱용 | POST /files/index
+# POST /files/index
+# 사용자가 선택한 파일 또는 폴더를 앱 데이터베이스에 등록하는 엔드포인트입니다.
+# PDF/TXT/MD 텍스트를 추출해 SQLite에 저장하고, 가능하면 ChromaDB 임베딩까지 생성합니다.
 @router.post("/index", response_model=IndexPathResponse)
 async def index_path(request: IndexPathRequest):
     """Extract supported documents, persist metadata, and store embeddings in ChromaDB."""
@@ -85,7 +87,9 @@ async def index_path(request: IndexPathRequest):
     )
 
 
-# 현재 실제 경로: POST /files/analyze
+# POST /files/analyze
+# 파일 하나를 즉시 분석하는 엔드포인트입니다.
+# 텍스트 추출 후 Ollama로 추천 파일명, 추천 폴더, 요약, 태그를 만들고 저장합니다.
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze(request: AnalyzeRequest):
     """Analyze one file with the local Ollama model and save the recommendation."""
@@ -108,7 +112,9 @@ async def analyze(request: AnalyzeRequest):
     return _analysis_response(document["path"], analysis)
 
 
-# 현재 실제 경로: GET /files/search
+# GET /files/search
+# 인덱싱된 파일을 검색하는 엔드포인트입니다.
+# ChromaDB 의미 검색을 먼저 시도하고, 실패하거나 결과가 없으면 SQLite 텍스트 검색으로 대체합니다.
 @router.get("/search", response_model=SearchResponse)
 async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
     """Search indexed files semantically, with a SQLite LIKE fallback."""
@@ -129,7 +135,9 @@ async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
     return {"count": len(items), "items": items}
 
 
-# 현재 실제 경로: GET /files/rename
+# GET /files/rename
+# 분석 결과 중 파일명 변경 추천만 조회하는 엔드포인트입니다.
+# 정리 화면의 "파일명 변경 추천" 목록을 채울 때 사용합니다.
 @router.get("/rename", response_model=RenameResponse)
 async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     rows = [row for row in list_documents(limit=limit) if row.get("recommended_name")]
@@ -147,7 +155,9 @@ async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     return {"count": len(items), "items": items}
 
 
-# 현재 실제 경로: GET /files/move
+# GET /files/move
+# 현재 인덱싱된 파일 목록과 폴더 이동 추천을 함께 조회하는 엔드포인트입니다.
+# 정리 화면의 현재 구조/적용 후 구조 비교 데이터를 만들 때 사용합니다.
 @router.get("/move", response_model=MoveResponse)
 async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     rows = list_documents(limit=limit)
@@ -169,6 +179,9 @@ async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
     return {"current_files": current_files, "recommendations": recommendations}
 
 
+# POST /files/rename/apply
+# 사용자가 선택한 파일명 변경 추천을 실제 파일 시스템에 적용하는 엔드포인트입니다.
+# 파일명이 안전하지 않거나, 원본이 없거나, 대상 파일명이 이미 있으면 해당 항목은 건너뜁니다.
 @router.post("/rename/apply", response_model=ApplyResponse)
 async def apply_rename_recommendations(request: ApplyRequest):
     """Apply selected filename recommendations to the local filesystem."""
@@ -194,6 +207,9 @@ async def apply_rename_recommendations(request: ApplyRequest):
     return {"applied": applied, "status": status}
 
 
+# POST /files/move/apply
+# 사용자가 선택한 폴더 이동 추천을 실제 파일 시스템에 적용하는 엔드포인트입니다.
+# 대상 폴더는 필요하면 생성하고, 같은 이름의 대상 파일이 이미 있으면 해당 항목은 건너뜁니다.
 @router.post("/move/apply", response_model=ApplyResponse)
 async def apply_move_recommendations(request: ApplyRequest):
     """Apply selected folder recommendations to the local filesystem."""
@@ -225,7 +241,9 @@ async def apply_move_recommendations(request: ApplyRequest):
     return {"applied": applied, "status": status}
 
 
-# 현재 실제 경로: POST /files/reanalyze
+# POST /files/reanalyze
+# 이미 인덱싱된 문서를 다시 Ollama로 분석하는 엔드포인트입니다.
+# path가 있으면 해당 파일만, 없으면 limit 범위의 최근 문서를 다시 분석해 추천 정보를 갱신합니다.
 @router.post("/reanalyze", response_model=ReanalyzeResponse)
 async def reanalyze(request: ReanalyzeRequest):
     rows = [get_document(request.path)] if request.path else list_documents(limit=request.limit)
