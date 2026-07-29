@@ -55,8 +55,6 @@ POST /files/move/apply
 POST /files/reanalyze
 ```
 
-`/api/*` 경로도 실제 `/files/*` 로직과 호환되도록 열려 있습니다.
-
 ## 로컬 산출물
 
 아래 파일들은 실행 중 생성되는 로컬 데이터라 git에 올리지 않습니다.

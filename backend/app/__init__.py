@@ -8,7 +8,7 @@ def create_app():
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
 
-    from .api.routes import compat, files, health, preprocess
+    from .api.routes import files, health, preprocess
 
     app = FastAPI(title="Local File AI Backend")
 
@@ -29,9 +29,6 @@ def create_app():
 
     # 실제 파일 인덱싱, 검색, 분석 API입니다.
     app.include_router(files.router)
-
-    # FE 가이드의 `/api/*` 경로도 같은 실제 로직으로 연결합니다.
-    app.include_router(compat.router)
 
     # PDF/TXT/MD 파일에서 텍스트를 추출하는 1주차 BE2 핵심 API입니다.
     app.include_router(preprocess.router)
