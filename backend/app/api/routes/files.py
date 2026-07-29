@@ -5,16 +5,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 import shutil
-import threading
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ...ai.chroma import (
-    delete_document as delete_vector_document,
-    index_documents,
-    search as vector_search,
-    update_document_path_metadata,
-)
+from ...ai.chroma import index_documents, search as vector_search, update_document_path_metadata
 from ...ai.ollama import analyze_document
 from ...contracts.api import (
     AnalyzeRequest,
@@ -34,7 +28,6 @@ from ...db.sqlite import (
     get_setting,
     get_document,
     list_documents,
-    prune_documents_under_root,
     search_documents,
     set_setting,
     update_analysis,
@@ -60,7 +53,6 @@ WINDOWS_FORBIDDEN_CHARS = set('<>:"/\\|?*')
 logger = logging.getLogger(__name__)
 ACTIVE_INDEX_ROOT: Path | None = None
 ACTIVE_INDEX_ROOT_SETTING = "active_index_root"
-ANALYSIS_LOCK = threading.Lock()
 
 
 def _confidence_percent(value: object) -> int:
@@ -124,7 +116,7 @@ def _is_path_in_active_root(path_value: str) -> bool:
     try:
         path = Path(path_value).expanduser().resolve()
         root = root_value.expanduser().resolve()
-        return path.parent == root or root in path.parents
+        return path.parent == root
     except OSError:
         return False
 
@@ -150,16 +142,6 @@ async def index_path(request: IndexPathRequest):
 
     indexed_items = []
     analyzed = 0
-    active_root = Path(request.path).expanduser()
-    active_root = active_root if active_root.is_dir() else active_root.parent
-    extracted_paths = [item["path"] for item in extracted if not item["error"]]
-    stale_paths = prune_documents_under_root(str(active_root), extracted_paths)
-    for stale_path in stale_paths:
-        try:
-            delete_vector_document(stale_path)
-        except Exception:
-            logger.exception("Stale vector delete failed: %s", stale_path)
-
     for item in extracted:
         if item["error"]:
             continue
@@ -257,8 +239,7 @@ async def search(q: str = "", top_k: int = Query(default=5, ge=1, le=20)):
 # 정리 화면의 "파일명 변경 추천" 목록을 채울 때 사용합니다.
 @router.get("/rename", response_model=RenameResponse)
 async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
-    rows = _ensure_analysis_for_rows(_active_documents(limit=limit))
-    rows = [row for row in rows if row.get("recommended_name")]
+    rows = [row for row in _active_documents(limit=limit) if row.get("recommended_name")]
     items = [
         {
             "id": index,
@@ -278,7 +259,7 @@ async def rename_recommendations(limit: int = Query(default=50, ge=1, le=200)):
 # 정리 화면의 현재 구조/적용 후 구조 비교 데이터를 만들 때 사용합니다.
 @router.get("/move", response_model=MoveResponse)
 async def move_recommendations(limit: int = Query(default=50, ge=1, le=200)):
-    rows = _ensure_analysis_for_rows(_active_documents(limit=limit))
+    rows = _active_documents(limit=limit)
     current_files = [
         {"id": str(index), "name": row["name"], "ext": row["ext"], "path": row["parent"]}
         for index, row in enumerate(rows, start=1)
@@ -429,41 +410,10 @@ def _analyze_item(item: dict) -> dict:
         return _fallback_analysis(item)
 
 
-def _ensure_analysis_for_rows(rows: list[dict]) -> list[dict]:
-    """Fill missing recommendations lazily so organize views show useful data after indexing."""
-    if not rows:
-        return []
-
-    analyzed_rows = []
-    with ANALYSIS_LOCK:
-        for row in rows:
-            if row.get("recommended_name") and row.get("recommended_folder"):
-                analyzed_rows.append(row)
-                continue
-
-            analysis = _analyze_item({
-                "path": row["path"],
-                "content": row.get("content", ""),
-                "normalized_text": row.get("content", ""),
-            })
-            update_analysis(row["path"], analysis)
-            analyzed_rows.append({
-                **row,
-                "recommended_name": analysis.get("recommended_name", ""),
-                "recommended_folder": analysis.get("recommended_folder", ""),
-                "summary": analysis.get("summary", ""),
-                "confidence": analysis.get("confidence", 0),
-                "tags": analysis.get("tags", []),
-                "category": analysis.get("category", row.get("category", "")),
-            })
-    return analyzed_rows
-
-
 def _fallback_analysis(item: dict) -> dict:
     path = Path(item["path"])
     suffix = path.suffix or ".pdf"
     stem = path.stem or "document"
-    recommended_stem = stem if stem.endswith("_정리본") else f"{stem}_정리본"
     text = item.get("content") or item.get("normalized_text") or ""
     tags = [
         keyword
@@ -471,7 +421,7 @@ def _fallback_analysis(item: dict) -> dict:
         if keyword.lower() in text.lower()
     ][:5]
     return {
-        "recommended_name": f"{recommended_stem}{suffix}",
+        "recommended_name": f"{stem}_정리본{suffix}",
         "recommended_folder": "LocalFileAI/정리대상",
         "summary": "Ollama 연결 전이라 파일명과 추출 텍스트를 기준으로 임시 추천을 만들었습니다.",
         "confidence": 0.5,

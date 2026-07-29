@@ -116,13 +116,8 @@ def _parse_suggestion(raw: str, path: Path) -> FileSuggestion:
 
     filename = str(payload.get("recommended_filename", "")).strip()
     extension = path.suffix.lstrip(".")
-    if filename and extension:
-        filename_path = Path(filename)
-        if filename_path.suffix and filename_path.suffix.lower() != path.suffix.lower():
-            filename = f"{filename_path.stem}.{extension}"
-        elif not filename.lower().endswith(f".{extension.lower()}"):
-            filename = f"{filename}.{extension}"
-        payload["recommended_filename"] = filename
+    if filename and extension and not filename.lower().endswith(f".{extension.lower()}"):
+        payload["recommended_filename"] = f"{filename}.{extension}"
     if not payload.get("recommended_filename"):
         payload["recommended_filename"] = path.name
     payload["recommended_filename"] = _safe_filename(payload["recommended_filename"], path)
